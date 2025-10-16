@@ -1,0 +1,151 @@
+---
+title: "Exam 1"
+author: "Nasrin Khanam"
+date: "2025-10-16"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+#Question 1
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(scales)
+library(ggplot2)
+library(lmtest)    
+library(sandwich)  
+
+setwd("/Users/Nasrinkhanam/Downloads")
+load("d_HHP2020_24.RData")
+
+# Clean + define data once
+down_all <- d_HHP2020_24 %>%
+  mutate(DOWN = suppressWarnings(as.numeric(DOWN))) %>%
+  filter(!is.na(DOWN))
+
+# Overall summary
+m  <- mean(down_all$DOWN)
+sd <- sd(down_all$DOWN)
+n  <- nrow(down_all)
+se <- sd / sqrt(n)
+
+summary_tbl <- tibble::tibble(N = n, Mean = m, SD = sd, SE = se)
+print(summary_tbl)
+knitr::kable(summary_tbl, digits = 4, caption = "DOWN: Overall Summary")
+
+# One-sample t-tests vs anchors (edit mus if you want different H0 values)
+mus <- c(1, 2)
+
+tt_list <- lapply(mus, function(mu0) t.test(down_all$DOWN, mu = mu0))
+
+res <- purrr::map2_df(tt_list, mus, ~tibble::tibble(
+  mu0 = .y,
+  difference_in_means = unname(.x$estimate - .y),           
+  standard_error       = sd / sqrt(n),                       
+  t_statistic          = unname(.x$statistic),
+  df                   = unname(.x$parameter),
+  p_value              = unname(.x$p.value),
+  ci_low_95            = unname(.x$conf.int[1]),
+  ci_high_95           = unname(.x$conf.int[2])
+))
+
+print(res)
+
+knitr::kable(res, digits = 4, caption = "DOWN: One-sample t-tests (mean vs mu0)")
+##Results: The mean being 1.63 shows that a majority of participants rarely feel down.The P value just estimates to about 0 since the number of reportings are so large, meaning a small difference would be statistically significant.
+```
+
+```{r}
+#QUESTION 3
+library(tidyverse)
+setwd("/Users/Nasrinkhanam/Downloads")
+load("d_HHP2020_24.RData")
+
+dat <- d_HHP2020_24 %>%
+  mutate(
+    DOWN = suppressWarnings(as.numeric(DOWN)),
+    Education_clean = tolower(trimws(as.character(Education)))
+  ) %>%
+  filter(!is.na(DOWN), Education_clean %in% c("high school", "college grad", "adv degree")) %>%
+  droplevels()
+
+ggplot(dat, aes(x = factor(DOWN), fill = Education_clean)) +
+  geom_bar(position = "dodge") +
+  labs(
+    title = "Frequency of Feeling Down by Education Level",
+    subtitle = "1 = Never, 2 = Several days, 3 = More than half, 4 = Nearly every day",
+    x = "DOWN Score",
+    y = "Number of Respondents",
+    fill = "Education Level"
+  ) +
+  scale_fill_brewer(palette = "Set2") +
+  theme_minimal(base_size = 13)
+#Results: This graph shows more often than not people with at least a high school degree will report feeling less down. This could be due to getting out of a school environment and eventually making a source of income. It's important to note the difference that those with only a high school degree that are reporting 1 have compared to those with higher degrees. This could be due to the types of jobs participants end up having after completing school, which typically aren't the highest paying.
+```
+
+```{r down_female_ols, message=FALSE, warning=FALSE}
+#Question 4 and 5
+library(tidyverse)
+library(lmtest)
+library(sandwich)
+library(modelsummary)
+
+# Data filters
+dat_female <- d_HHP2020_24 %>%
+  mutate(
+    DOWN = suppressWarnings(as.numeric(DOWN)),
+    Gender = tolower(trimws(as.character(Gender))),
+    Education = tolower(trimws(as.character(Education))),
+    Age = suppressWarnings(as.numeric(Age))
+  ) %>%
+  filter(Gender == "female",
+         Age >= 25, Age <= 55,
+         !is.na(DOWN),
+         !is.na(Education)) %>%
+  droplevels()
+
+# Summary of subgroup
+summary(dat_female$DOWN)
+nrow(dat_female)
+
+model_down <- lm(DOWN ~ Age + Education, data = dat_female)
+
+# 4) Show results with robust SEs
+coeftest(model_down, vcov = vcovHC(model_down, type = "HC1"))
+
+modelsummary(model_down, 
+             vcov = vcovHC(model_down, type = "HC1"),
+             stars = TRUE,
+             gof_map = c("nobs", "r.squared", "adj.r.squared"))
+
+#Model without gender
+model_no_gender <- lm(DOWN ~ Age + Education, data = dat_gender)
+
+#Model with gender
+model_with_gender <- lm(DOWN ~ Age + Education + female, data = dat_gender)
+
+# F-test (does adding 'female' improve fit?)
+waldtest(model_with_gender, model_no_gender, vcov = vcovHC(model_with_gender, type = "HC1"))
+
+#P value
+coeftest_gender <- coeftest(model_with_gender, vcov = vcovHC(model_with_gender, type = "HC1"))
+gender_row <- as.data.frame(coeftest_gender)["female", ]
+
+#CIs
+conf_int <- confint(model_with_gender, "female", level = 0.95)
+
+#Display
+result_tbl <- tibble::tibble(
+  Term = "female",
+  Estimate = gender_row[1],
+  Std_Error = gender_row[2],
+  t_stat = gender_row[3],
+  p_value = gender_row[4],
+  CI_low = conf_int[1],
+  CI_high = conf_int[2]
+)
+
+knitr::kable(result_tbl, digits = 4,
+             caption = "Hypothesis Test for 'female' in OLS Model (Ages 25–55)")
+#Results: Among females aged 25–55, higher education is strongly associated with lower reports of feeling down, and older age also predicts slightly lower depressive feelings. All coefficients are statistically significant (p < 0.001), with the largest differences observed for women with lower education levels.
+
+```
